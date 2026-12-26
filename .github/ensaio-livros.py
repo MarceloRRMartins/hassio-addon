@@ -1,5 +1,6 @@
 """Arranca os dois add-ons como o Home Assistant e segue um livro de teste."""
 
+import json
 import pathlib
 import re
 import subprocess
@@ -7,8 +8,8 @@ import sqlite3
 import tempfile
 import time
 import urllib.request
+import uuid
 import zipfile
-
 
 
 RAIZ = pathlib.Path(tempfile.mkdtemp())
@@ -27,12 +28,16 @@ def ambiente(pasta):
     return re.findall(r'^  (\w+): "?([^"\n]+)"?$', bloco, re.M)
 
 
-def arranca(nome, pasta, porta):
+def arranca(nome, pasta, porta, *extra):
     conf = RAIZ / nome
     conf.mkdir(exist_ok=True)
+    dados = RAIZ / f"{nome}-data"
+    dados.mkdir(exist_ok=True)
+    # Prazo a zero, para não esperar um dia pelo ensaio.
+    (dados / "options.json").write_text('{"apagar_lidos": true, "horas_depois_de_lido": 0}')
     env = [x for k, v in ambiente(pasta) for x in ("-e", f"{k}={v}")]
     sh("docker", "run", "-d", "--name", nome, "-p", f"{porta}:{porta}",
-       "-v", f"{conf}:/config", "-v", f"{MEDIA}:/media", *env, nome)
+       "-v", f"{conf}:/config", "-v", f"{MEDIA}:/media", "-v", f"{dados}:/data", *env, *extra, nome)
 
 
 def espera(o_que, f, seg=180):
@@ -90,10 +95,65 @@ entrega("Livro Um")
 if not (RAIZ / "bindery/bindery.db").exists():
     raise SystemExit("FALHOU: o Bindery não guardou a base de dados em /config")
 
+
+
+class Kobo:
+    """O que um Kobo pede ao servidor, com a mesma memória da última sincronização."""
+
+    def __init__(self):
+        self.base = f"http://localhost:8083/kobo/{uuid.uuid4().hex}"
+        self.memoria = {}
+
+    def pede(self, metodo, caminho, corpo=None):
+        r = urllib.request.Request(self.base + caminho, method=metodo, headers=dict(self.memoria),
+                                   data=None if corpo is None else json.dumps(corpo).encode())
+        r.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(r, timeout=30) as resposta:
+            if t := resposta.headers.get("x-kobo-synctoken"):
+                self.memoria["x-kobo-synctoken"] = t
+            return resposta.read()
+
+    def sincroniza(self):
+        """Devolve {título: (uuid, removido)} do que veio nesta sincronização."""
+        veio = {}
+        for r in json.loads(self.pede("GET", "/v1/library/sync")):
+            for e in r.values():
+                if "BookEntitlement" in e:
+                    b = e["BookEntitlement"]
+                    veio[e["BookMetadata"]["Title"]] = (b["Id"], b["IsRemoved"])
+        return veio
+
+    def acaba(self, livro):
+        self.pede("PUT", f"/v1/library/{livro}/state", {"ReadingStates": [{
+            "CurrentBookmark": {"ProgressPercent": 100, "ContentSourceProgressPercent": 100},
+            "Statistics": {"SpentReadingMinutes": 1, "RemainingTimeMinutes": 0},
+            "StatusInfo": {"Status": "Finished"}}]})
+
+
+def verifica(o_que, certo, visto=""):
+    if not certo:
+        raise SystemExit(f"FALHOU: {o_que} {visto}")
+    print("ok:", o_que)
+
+
 # Um contentor novo com as mesmas pastas, como numa atualização do add-on.
 for n in ("cwa", "bindery"):
     sh("docker", "rm", "-f", n)
-arranca("cwa", "calibre-web-automated", 8083)
+
+# Liga a sincronização e dá um Kobo a cada uma de duas pessoas.
+kobo, outro = Kobo(), Kobo()
+sh("sudo", "chmod", "-R", "a+rwX", str(RAIZ / "cwa"))
+c = sqlite3.connect(RAIZ / "cwa/app.db")
+colunas = [r[1] for r in c.execute("pragma table_info(user)") if r[1] not in ("id", "name", "email")]
+c.execute(f"insert into user (name, email, {','.join(colunas)}) select 'outra', 'outra', {','.join(colunas)} from user where id=1")
+pessoa = c.execute("select id from user where name='outra'").fetchone()[0]
+c.execute("update settings set config_kobo_sync=1, config_kobo_proxy=0")
+for u, k in ((1, kobo), (pessoa, outro)):
+    c.execute("insert into remote_auth_token (auth_token, user_id, verified, expiration, token_type)"
+              " values (?,?,0,'9999-12-31 23:59:59.999999',1)", (k.base.rsplit("/", 1)[1], u))
+c.commit()
+c.close()
+arranca("cwa", "calibre-web-automated", 8083, "-e", "APAGA_INTERVALO=3", "-e", "APAGA_MARGEM=5")
 arranca("bindery", "bindery", 8787)
 espera("Bindery volta", lambda: http("http://localhost:8787/api/v1/health"))
 espera("CWA volta", lambda: http("http://localhost:8083/login"))
@@ -101,3 +161,31 @@ entrega("Livro Dois")
 if sorted(titulos()) != ["Livro Dois", "Livro Um"]:
     raise SystemExit(f"FALHOU: biblioteca com {titulos()}")
 print("ok: a biblioteca aguentou a atualização")
+
+veio = kobo.sincroniza()
+verifica("o Kobo recebe os dois livros", {t: r for t, (_, r) in veio.items()} == {"Livro Um": False, "Livro Dois": False}, veio)
+um, dois = veio["Livro Um"][0], veio["Livro Dois"][0]
+
+kobo.acaba(um)
+time.sleep(20)
+verifica("um livro lido fica até o Kobo saber", "Livro Um" in titulos())
+veio = kobo.sincroniza()
+verifica("o Kobo é avisado para o retirar", veio.get("Livro Um") == (um, True), veio)
+espera("Livro Um apagado", lambda: "Livro Um" not in titulos(), 60)
+restos = [str(p) for p in (MEDIA / "books").rglob("*Livro Um*")]
+verifica("não sobram ficheiros do Livro Um", not restos, restos)
+verifica("o Livro Dois, por ler, ficou", "Livro Dois" in titulos())
+
+outro.sincroniza()
+kobo.pede("DELETE", f"/v1/library/{dois}")
+time.sleep(20)
+verifica("fica enquanto a outra pessoa não o acabar", "Livro Dois" in titulos())
+outro.acaba(dois)
+time.sleep(10)
+veio = outro.sincroniza()
+verifica("a outra pessoa também é avisada", veio.get("Livro Dois") == (dois, True), veio)
+espera("Livro Dois apagado", lambda: titulos() == [], 60)
+
+entrega("Livro Três")
+copias = [p.name for p in (RAIZ / "cwa/processed_books").rglob("*Três*")]
+verifica("não ficam cópias do que se importa", not copias, copias)

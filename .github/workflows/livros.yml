@@ -6,6 +6,7 @@ on:
       - "bindery/**"
       - "calibre-web-automated/**"
       - ".github/workflows/livros.yml"
+      - ".github/ensaio-livros.py"
   workflow_dispatch:
 
 jobs:

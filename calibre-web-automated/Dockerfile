@@ -11,7 +11,8 @@ RUN set -e; app=/app/calibre-web-automated; \
     grep -q '"/media/books/ingest"' "$app/dirs.json"
 
 COPY run.sh /run.sh
-RUN chmod a+x /run.sh
+COPY rootfs /
+RUN chmod a+x /run.sh /etc/s6-overlay/s6-rc.d/apaga-lidos/run
 
 ENTRYPOINT [ "/run.sh" ]
 CMD []

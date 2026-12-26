@@ -1,5 +1,5 @@
 name: Calibre-Web-Automated
-version: "4.0.8"
+version: "4.0.8-1"
 slug: calibre_web_automated
 description: Biblioteca de livros com leitor, conversão e importação automática
 url: https://github.com/crocodilestick/Calibre-Web-Automated
@@ -23,3 +23,9 @@ environment:
   TZ: Europe/Lisbon
   PUID: "1000"
   PGID: "1000"
+options:
+  apagar_lidos: true
+  horas_depois_de_lido: 24
+schema:
+  apagar_lidos: bool
+  horas_depois_de_lido: int(0,8760)
