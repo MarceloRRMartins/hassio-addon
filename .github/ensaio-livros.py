@@ -68,7 +68,12 @@ def epub(caminho, titulo):
 def titulos():
     bd = MEDIA / "books/library/metadata.db"
     copia = RAIZ / "copia.db"
+    # O CWA põe a base em modo WAL: o que acabou de mudar pode estar só no -wal.
+    subprocess.run(["sudo", "rm", "-f", f"{copia}-wal", f"{copia}-shm"], check=True)
     subprocess.run(["sudo", "cp", str(bd), str(copia)], check=True)
+    if Path(f"{bd}-wal").exists():
+        subprocess.run(["sudo", "cp", f"{bd}-wal", f"{copia}-wal"], check=True)
+        subprocess.run(["sudo", "chmod", "a+rw", f"{copia}-wal"], check=True)
     subprocess.run(["sudo", "chmod", "a+rw", str(copia)], check=True)
     c = sqlite3.connect(copia)
     try:
