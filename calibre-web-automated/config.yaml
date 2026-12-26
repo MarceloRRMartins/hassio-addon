@@ -1,0 +1,25 @@
+name: Calibre-Web-Automated
+version: "4.0.8"
+slug: calibre_web_automated
+description: Biblioteca de livros com leitor, conversão e importação automática
+url: https://github.com/crocodilestick/Calibre-Web-Automated
+arch:
+  - aarch64
+  - amd64
+# A imagem já traz o seu próprio s6-overlay, que tem de ser o processo 1.
+init: false
+ports:
+  8083/tcp: 8083
+ports_description:
+  8083/tcp: Interface web
+webui: "http://[HOST]:[PORT:8083]/"
+map:
+  - type: addon_config
+    read_only: false
+    path: /config
+  - type: media
+    read_only: false
+environment:
+  TZ: Europe/Lisbon
+  PUID: "1000"
+  PGID: "1000"

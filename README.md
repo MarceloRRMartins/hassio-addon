@@ -22,3 +22,5 @@ Repositório pessoal de add-ons interessantes para o [Home Assistant](https://ww
 | Add-on | Descrição |
 | ------ | --------- |
 | [Threadfin](./threadfin) | Proxy M3U e gestor de EPG para Plex DVR, Emby e Jellyfin Live TV. |
+| [Bindery](./bindery) | Segue autores, procura livros e entrega-os ao Calibre-Web-Automated. |
+| [Calibre-Web-Automated](./calibre-web-automated) | Biblioteca de livros com leitor, conversão e importação automática. |

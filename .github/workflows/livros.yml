@@ -1,0 +1,32 @@
+name: Livros
+
+on:
+  push:
+    paths:
+      - "bindery/**"
+      - "calibre-web-automated/**"
+      - ".github/workflows/livros.yml"
+  workflow_dispatch:
+
+jobs:
+  ensaio:
+    name: Bindery e Calibre-Web-Automated juntos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir
+        run: |
+          docker build -t bindery ./bindery &
+          b=$!
+          docker build -t cwa ./calibre-web-automated
+          wait "$b"
+      - name: Ensaiar
+        run: python3 .github/ensaio-livros.py
+      - name: Registos
+        if: always()
+        run: |
+          docker logs bindery 2>&1 | tail -60
+          docker logs cwa 2>&1 | tail -150
